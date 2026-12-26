@@ -1,5 +1,79 @@
 import Foundation
 
+enum ControllerFormFactor: String, CaseIterable, Identifiable {
+    case auto = "自动识别"
+    case telescopicXbox = "拉伸手柄 (Xbox Mobile)"
+    case standard = "标准手柄"
+
+    var id: String { rawValue }
+}
+
+struct HardwareCapabilities: Equatable {
+    var formFactor: ControllerFormFactor = .standard
+    var hasRumble: Bool = true
+    var hasGyro: Bool = false
+    var hasBackPaddlesP1P2: Bool = false
+    var hardwareNote: String = ""
+
+    static func detect(source: InputSourceKind, hasDualSense: Bool) -> HardwareCapabilities {
+        switch source {
+        case .usbXInput(let vid, let pid, let name, _):
+            let lower = name.lowercased()
+            // 8BitDo Ultimate Mobile Gaming Controller (Xbox Edition 80LA / 80LB): telescopic, no rumble motors, on-board P1/P2
+            if (vid == 0x2DC8 && (pid == 0x3106 || pid == 0x200B)) || lower.contains("mgx") || lower.contains("mobile") {
+                return HardwareCapabilities(
+                    formFactor: .telescopicXbox,
+                    hasRumble: false,
+                    hasGyro: false,
+                    hasBackPaddlesP1P2: true,
+                    hardwareNote: "8BitDo 猎户座 Xbox 联名拉伸版（80LA）机身无内置震动马达与陀螺仪；P1/P2 为板载硬件映射背键。"
+                )
+            }
+            return HardwareCapabilities(
+                formFactor: .standard,
+                hasRumble: true,
+                hasGyro: false,
+                hasBackPaddlesP1P2: false,
+                hardwareNote: "标准有线 USB XInput 设备，支持双马达震动与 250Hz 直读。"
+            )
+        case .bluetoothGC(let name):
+            let lower = name.lowercased()
+            if lower.contains("mgx") || lower.contains("mobile") {
+                return HardwareCapabilities(
+                    formFactor: .telescopicXbox,
+                    hasRumble: false,
+                    hasGyro: false,
+                    hasBackPaddlesP1P2: true,
+                    hardwareNote: "8BitDo 猎户座 Xbox 联名拉伸版（BLE 模式），机身无内置马达；推荐改用 Type-C 有线获 4ms 零抖动体验。"
+                )
+            }
+            return HardwareCapabilities(
+                formFactor: .standard,
+                hasRumble: hasDualSense,
+                hasGyro: hasDualSense,
+                hasBackPaddlesP1P2: false,
+                hardwareNote: hasDualSense ? "DualSense 支持灯条、自适应扳机与 6 轴体感。" : "通过 Apple GameController 接入。"
+            )
+        case .rawHID(_, _, _, _):
+            return HardwareCapabilities(
+                formFactor: .standard,
+                hasRumble: hasDualSense,
+                hasGyro: false,
+                hasBackPaddlesP1P2: false,
+                hardwareNote: "通过 IOHIDManager 通用直读接入。"
+            )
+        case .disconnected:
+            return HardwareCapabilities(
+                formFactor: .telescopicXbox,
+                hasRumble: false,
+                hasGyro: false,
+                hasBackPaddlesP1P2: true,
+                hardwareNote: "插入 Type-C 数据线即可自动接管有线手柄。"
+            )
+        }
+    }
+}
+
 enum InputSourceKind: Equatable {
     case disconnected
     case usbXInput(vid: UInt16, pid: UInt16, name: String, nominalIntervalMs: UInt8)
@@ -20,7 +94,7 @@ enum InputSourceKind: Equatable {
         case .disconnected: return "STANDBY"
         case .usbXInput(let vid, let pid, _, let ms):
             let hz = ms > 0 ? Int(round(1000.0 / Double(ms))) : 250
-            return String(format: "USB XINPUT · %04X:%04X · %dHz", vid, pid, hz)
+            return String(format: "USB %dHz · %04X:%04X", hz, vid, pid)
         case .rawHID(let vid, let pid, _, let transport):
             return String(format: "RAW HID (%@) · %04X:%04X", transport.uppercased(), vid, pid)
         case .bluetoothGC:

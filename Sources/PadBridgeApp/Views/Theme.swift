@@ -1,50 +1,39 @@
 import SwiftUI
 
-/// Tactile Hardware Telemetry visual language:
-/// Deep anodized obsidian chassis, hairline specular top edges, strict semantic signal colors.
+/// Matte Industrial Hardware Studio palette:
+/// Calm anodized graphite surfaces, studio lighting, Xbox Emerald primary accent.
 enum PadTheme {
-    static let chassis   = Color(red: 0.035, green: 0.043, blue: 0.063)    // #090B10
-    static let surface   = Color(red: 0.067, green: 0.082, blue: 0.118)    // #11151E
-    static let surfaceHi = Color(red: 0.094, green: 0.114, blue: 0.161)    // #181D29
-    static let recess    = Color(red: 0.024, green: 0.031, blue: 0.047)    // #06080C
+    static let chassis   = Color(red: 0.055, green: 0.059, blue: 0.071)    // #0E0F12
+    static let surface   = Color(red: 0.094, green: 0.100, blue: 0.118)    // #18191E
+    static let surfaceHi = Color(red: 0.125, green: 0.133, blue: 0.157)    // #202228
+    static let recess    = Color(red: 0.043, green: 0.047, blue: 0.055)    // #0B0C0E
 
-    static let hairline  = Color.white.opacity(0.085)
-    static let specular  = Color.white.opacity(0.18)
+    static let hairline  = Color.white.opacity(0.075)
+    static let specular  = Color.white.opacity(0.14)
 
-    static let cyan      = Color(red: 0.0,   green: 0.898, blue: 1.0)      // #00E5FF USB Wired
-    static let emerald   = Color(red: 0.0,   green: 0.902, blue: 0.463)    // #00E676 DSU Locked / OK
-    static let amber     = Color(red: 1.0,   green: 0.690, blue: 0.125)    // #FFB020 BLE / Warn
-    static let coral     = Color(red: 1.0,   green: 0.231, blue: 0.361)    // #FF3B5C Spike / Pressed
-    static let violet    = Color(red: 0.616, green: 0.420, blue: 1.0)      // #9D6BFF Mapping / HID
+    // Primary Xbox Emerald & calm semantic accents
+    static let cyan      = Color(red: 0.180, green: 0.898, blue: 0.482)    // #2EE57B (Primary Wired / Xbox Emerald)
+    static let emerald   = Color(red: 0.133, green: 0.773, blue: 0.369)    // #22C55E (DSU Connected)
+    static let amber     = Color(red: 0.961, green: 0.651, blue: 0.137)    // #F5A623 (BLE / Warn)
+    static let coral     = Color(red: 0.949, green: 0.329, blue: 0.420)    // #F2546B (Spike / B)
+    static let violet    = Color(red: 0.545, green: 0.490, blue: 0.980)    // #8B7DFA (Mapping / HID)
+    static let sky       = Color(red: 0.220, green: 0.690, blue: 0.980)    // #38B0FA (Xbox X)
 
-    static let ink       = Color.white.opacity(0.95)
-    static let inkSub    = Color.white.opacity(0.58)
-    static let inkMuted  = Color.white.opacity(0.35)
+    static let ink       = Color.white.opacity(0.94)
+    static let inkSub    = Color.white.opacity(0.56)
+    static let inkMuted  = Color.white.opacity(0.34)
 }
 
 struct TelemetryGridBackground: View {
     var body: some View {
         ZStack {
             PadTheme.chassis
-            Canvas { ctx, size in
-                let step: CGFloat = 24
-                let dot = Color.white.opacity(0.035)
-                var x: CGFloat = 12
-                while x < size.width {
-                    var y: CGFloat = 12
-                    while y < size.height {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5)), with: .color(dot))
-                        y += step
-                    }
-                    x += step
-                }
-            }
-            // Subtle top radial ambient glow
+            // Subtle warm-neutral studio top spotlight (no noisy dot grid)
             RadialGradient(
-                colors: [PadTheme.cyan.opacity(0.06), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 520
+                colors: [Color.white.opacity(0.045), PadTheme.emerald.opacity(0.025), .clear],
+                center: UnitPoint(x: 0.5, y: 0.18),
+                startRadius: 30,
+                endRadius: 560
             )
             .allowsHitTesting(false)
         }
@@ -60,24 +49,24 @@ struct TactileCard: ViewModifier {
         content
             .padding(padding)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(PadTheme.surface)
-                    // Hairline top specular sheen
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    (accent ?? Color.white).opacity(accent != nil ? 0.42 : 0.16),
-                                    PadTheme.hairline,
-                                    Color.white.opacity(0.04)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                }
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(PadTheme.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        (accent ?? Color.white).opacity(accent != nil ? 0.30 : 0.11),
+                                        PadTheme.hairline,
+                                        Color.white.opacity(0.03)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
             )
     }
 }
@@ -112,26 +101,25 @@ struct TactilePillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let fg: Color = prominent ? .black : (accent ?? PadTheme.ink)
         let bg: Color = prominent
-            ? (accent ?? PadTheme.cyan).opacity(configuration.isPressed ? 0.72 : 0.92)
+            ? (accent ?? PadTheme.cyan).opacity(configuration.isPressed ? 0.72 : 0.94)
             : Color.white.opacity(configuration.isPressed ? 0.12 : 0.06)
         let border: Color = prominent
             ? (accent ?? PadTheme.cyan)
-            : (accent?.opacity(0.42) ?? PadTheme.specular)
+            : (accent?.opacity(0.32) ?? PadTheme.specular)
 
         configuration.label
-            .font(.system(size: 10.5, weight: prominent ? .bold : .medium))
+            .font(.system(size: 11, weight: prominent ? .semibold : .medium))
             .foregroundStyle(fg)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(bg)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .stroke(border, lineWidth: 1)
                     )
             )
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
     }
 }
-

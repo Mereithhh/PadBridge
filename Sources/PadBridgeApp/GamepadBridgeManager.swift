@@ -33,7 +33,8 @@ final class GamepadBridgeManager: ObservableObject {
     @Published var launchAtLogin = false
     @Published var closeToMenuBar = true
 
-    // DualSense Hardware Controls
+    // DualSense & Appearance Controls
+    @Published var formFactorOverride: ControllerFormFactor = .auto
     @Published var dsRed: Double = 0
     @Published var dsGreen: Double = 229
     @Published var dsBlue: Double = 255
@@ -77,6 +78,14 @@ final class GamepadBridgeManager: ObservableObject {
 
     var hasDualSense: Bool {
         hidDevices.contains { $0.isDualSense }
+    }
+
+    var capabilities: HardwareCapabilities {
+        var cap = HardwareCapabilities.detect(source: source, hasDualSense: hasDualSense)
+        if formFactorOverride != .auto {
+            cap.formFactor = formFactorOverride
+        }
+        return cap
     }
 
     init(previewMode: Bool = false) {

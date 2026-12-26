@@ -90,7 +90,7 @@ enum PreviewExporter {
             EventLogEntry(timeString: "02:41:08.004", message: "USB XInput 已接入：8BitDo Ultimate MGX (4ms)")
         ]
 
-        let size = CGSize(width: 1160, height: 700)
+        let size = CGSize(width: 1160, height: 720)
         let view = ContentView(manager: mgr)
             .frame(width: size.width, height: size.height)
             .environment(\.colorScheme, .dark)

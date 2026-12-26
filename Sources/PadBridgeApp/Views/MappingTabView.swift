@@ -235,6 +235,24 @@ struct MappingTabView: View {
 
             ScrollView {
                 LazyVStack(spacing: 5) {
+                    if manager.capabilities.hasBackPaddlesP1P2 {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hand.tap.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(PadTheme.cyan)
+                            Text("P1 / P2 为手柄板载映射背键：按住任意目标键 + 按 P1/P2 绑定，按住 P1/P2 + ★ 清除（绑定后同样生效下方软件改键/连发）。")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(PadTheme.inkSub)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PadTheme.cyan.opacity(0.08))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(PadTheme.cyan.opacity(0.25), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .padding(.bottom, 4)
+                    }
+
                     ForEach(LogicalButton.allCases) { phys in
                         remapRow(physical: phys)
                     }

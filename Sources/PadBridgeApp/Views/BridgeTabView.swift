@@ -268,7 +268,7 @@ struct BridgeTabView: View {
             Spacer()
 
             HStack {
-                Text("PadBridge v1.0.0 · Open Source (MIT)")
+                Text("PadBridge v1.1.0 · Open Source (MIT)")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(PadTheme.inkMuted)
                 Spacer()
