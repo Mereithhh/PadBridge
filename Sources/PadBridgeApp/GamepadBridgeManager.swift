@@ -63,6 +63,7 @@ final class GamepadBridgeManager: ObservableObject {
     private var isAppActive = true
 
     private var uiTimer: Timer?
+    private let turboQueue = DispatchQueue(label: "dev.mereith.padbridge.turbo", qos: .userInteractive)
     private var turboTickTimer: DispatchSourceTimer?
     private var gcObservers: [NSObjectProtocol] = []
 
@@ -105,8 +106,8 @@ final class GamepadBridgeManager: ObservableObject {
             setupUSB()
             setupRawHID()
             setupGCControllerMonitor()
-            startTurboTicker()
-            startUITimer()
+            setupWindowVisibilityObservers()
+            updateUITimerForVisibility()
         }
     }
 
@@ -193,7 +194,9 @@ final class GamepadBridgeManager: ObservableObject {
         activeProfileLockCopy = prof
         transformEngine.resetTransientStates()
         dirty = true
+        let needTurbo = hasActiveTurboPressLocked(raw: pendingRaw, profile: prof)
         stateLock.unlock()
+        syncTurboTimer(active: needTurbo)
         dsuServer.setOptions(triggerThreshold: UInt8(clamping: Int(prof.triggerThreshold)), slot: dsuSlot)
     }
 
@@ -420,11 +423,13 @@ final class GamepadBridgeManager: ObservableObject {
         ) { [weak self] _ in
             self?.isAppActive = true
             self?.dirty = true
+            self?.updateUITimerForVisibility()
         }
         let resignObs = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.isAppActive = false
+            self?.updateUITimerForVisibility()
         }
         gcObservers = [connectObs, disconnectObs, activeObs, resignObs]
         for c in GCController.controllers() {
@@ -491,6 +496,7 @@ final class GamepadBridgeManager: ObservableObject {
             stateLock.unlock()
             dsuServer.pushSnapshot(outCopy, isUSB: true)
             appendLog(String(format: "USB XInput 已接入：%@ (%04X:%04X, %dms)", prodName, info.vendor_id, info.product_id, info.poll_interval_ms))
+            DispatchQueue.main.async { [weak self] in self?.refreshUINow() }
         } else {
             pendingSource = .disconnected
             pendingRaw = GamepadSnapshot()
@@ -498,11 +504,13 @@ final class GamepadBridgeManager: ObservableObject {
             transformEngine.resetTransientStates()
             let outCopy = pendingOut
             stateLock.unlock()
+            syncTurboTimer(active: false)
             dsuServer.pushSnapshot(outCopy, isUSB: true)
             kmMapper.update(snapshot: outCopy)
             appendLog("USB 手柄已断开")
             DispatchQueue.main.async { [weak self] in
                 self?.refreshGCSource()
+                self?.refreshUINow()
             }
         }
     }
@@ -611,40 +619,60 @@ final class GamepadBridgeManager: ObservableObject {
         pendingRightStick.push(x: transformed.rx, y: transformed.ry)
         recordButtonEdgesLocked(newButtons: transformed.buttons)
         dirty = true
+        let needTurbo = hasActiveTurboPressLocked(raw: raw, profile: prof)
         stateLock.unlock()
 
+        syncTurboTimer(active: needTurbo)
         dsuServer.pushSnapshot(transformed, isUSB: isUSBTransport)
         kmMapper.update(snapshot: transformed)
     }
 
-    /// Drives turbo square-wave output even when a physical button is held steadily without new USB packets.
-    private func startTurboTicker() {
-        let q = DispatchQueue(label: "dev.mereith.padbridge.turbo", qos: .userInteractive)
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: q)
-        timer.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8), leeway: .nanoseconds(0))
-        timer.setEventHandler { [weak self] in
+    private func hasActiveTurboPressLocked(raw: GamepadSnapshot, profile: MappingProfile) -> Bool {
+        guard raw.connected else { return false }
+        for (btn, mode) in profile.modes where mode == .turbo {
+            if raw.buttons[btn] { return true }
+        }
+        return false
+    }
+
+    /// Event-driven turbo square-wave timer: runs ONLY while a turbo-assigned physical button is held down (0 wakeups otherwise).
+    private func syncTurboTimer(active: Bool) {
+        turboQueue.async { [weak self] in
             guard let self else { return }
-            self.stateLock.lock()
-            let prof = self.activeProfileLockCopy
-            let raw = self.pendingRaw
-            let isUSB = self.usbConnected
-            guard raw.connected, prof.modes.values.contains(.turbo) else {
-                self.stateLock.unlock()
-                return
-            }
-            let transformed = self.transformEngine.transform(raw: raw, profile: prof, nowNs: usb_xinput_now_ns())
-            if transformed.buttons != self.pendingOut.buttons {
-                self.pendingOut = transformed
-                self.dirty = true
-                self.stateLock.unlock()
-                self.dsuServer.pushSnapshot(transformed, isUSB: isUSB)
-                self.kmMapper.update(snapshot: transformed)
+            if active {
+                guard self.turboTickTimer == nil else { return }
+                let timer = DispatchSource.makeTimerSource(flags: .strict, queue: self.turboQueue)
+                timer.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8), leeway: .nanoseconds(0))
+                timer.setEventHandler { [weak self] in
+                    guard let self else { return }
+                    self.stateLock.lock()
+                    let prof = self.activeProfileLockCopy
+                    let raw = self.pendingRaw
+                    let isUSB = self.usbConnected
+                    guard self.hasActiveTurboPressLocked(raw: raw, profile: prof) else {
+                        self.stateLock.unlock()
+                        self.turboTickTimer?.cancel()
+                        self.turboTickTimer = nil
+                        return
+                    }
+                    let transformed = self.transformEngine.transform(raw: raw, profile: prof, nowNs: usb_xinput_now_ns())
+                    if transformed.buttons != self.pendingOut.buttons {
+                        self.pendingOut = transformed
+                        self.dirty = true
+                        self.stateLock.unlock()
+                        self.dsuServer.pushSnapshot(transformed, isUSB: isUSB)
+                        self.kmMapper.update(snapshot: transformed)
+                    } else {
+                        self.stateLock.unlock()
+                    }
+                }
+                self.turboTickTimer = timer
+                timer.resume()
             } else {
-                self.stateLock.unlock()
+                self.turboTickTimer?.cancel()
+                self.turboTickTimer = nil
             }
         }
-        turboTickTimer = timer
-        timer.resume()
     }
 
     private func recordButtonEdgesLocked(newButtons: PadButtons) {
@@ -668,54 +696,88 @@ final class GamepadBridgeManager: ObservableObject {
         stateLock.unlock()
     }
 
-    // MARK: - Zero-Background-CPU UI Refresh Loop
+    // MARK: - Zero-Wakeup Background UI Refresh Loop
+
+    private func setupWindowVisibilityObservers() {
+        let names: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSApplication.didHideNotification,
+            NSApplication.didUnhideNotification
+        ]
+        for name in names {
+            let obs = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateUITimerForVisibility()
+                }
+            }
+            gcObservers.append(obs)
+        }
+    }
+
+    private func isMainWindowVisible() -> Bool {
+        NSApp.windows.contains { win in
+            win.title == "PadBridge" && win.isVisible && win.occlusionState.contains(.visible)
+        }
+    }
+
+    private func updateUITimerForVisibility() {
+        let visible = isMainWindowVisible()
+        if visible {
+            if uiTimer == nil {
+                startUITimer()
+            }
+            refreshUINow()
+        } else {
+            // Window closed or fully occluded -> zero UI timer wakeups!
+            uiTimer?.invalidate()
+            uiTimer = nil
+        }
+    }
+
+    private func refreshUINow() {
+        let now = usb_xinput_now_ns()
+        stateLock.lock()
+        let wasDirty = dirty
+        dirty = false
+        let src = pendingSource
+        let raw = pendingRaw
+        let out = pendingOut
+        let lat = latencyAcc.snapshot(nowNs: now)
+        let ls = pendingLeftStick
+        let rs = pendingRightStick
+        let logs = pendingEvents
+        stateLock.unlock()
+
+        let dsu = dsuServer.stats()
+        if !wasDirty && source == src && dsuStats == dsu && latency.currentHz == lat.currentHz {
+            return
+        }
+
+        if source != src { source = src }
+        if rawSnapshot != raw { rawSnapshot = raw }
+        if outputSnapshot != out { outputSnapshot = out }
+        if latency != lat { latency = lat }
+        if leftStick != ls { leftStick = ls }
+        if rightStick != rs { rightStick = rs }
+        if eventLog != logs { eventLog = logs }
+        if dsuStats != dsu { dsuStats = dsu }
+    }
 
     private func startUITimer() {
         var tickCount = 0
-        uiTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let t = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             tickCount &+= 1
-
-            let visible = NSApp.windows.contains { $0.occlusionState.contains(.visible) && $0.isVisible }
-            if !visible {
-                // Keep menu bar summary fresh at 1Hz without redrawing hidden main window
-                if tickCount % 30 == 0 {
-                    let dsu = self.dsuServer.stats()
-                    if self.dsuStats != dsu { self.dsuStats = dsu }
-                }
+            if !self.isMainWindowVisible() {
+                self.updateUITimerForVisibility()
                 return
             }
             if !self.isAppActive && (tickCount % 15 != 0) { return }
-
-            let now = usb_xinput_now_ns()
-            self.stateLock.lock()
-            let wasDirty = self.dirty
-            self.dirty = false
-            let src = self.pendingSource
-            let raw = self.pendingRaw
-            let out = self.pendingOut
-            let lat = self.latencyAcc.snapshot(nowNs: now)
-            let ls = self.pendingLeftStick
-            let rs = self.pendingRightStick
-            let logs = self.pendingEvents
-            self.stateLock.unlock()
-
-            let dsu = self.dsuServer.stats()
-            if !wasDirty && self.source == src && self.dsuStats == dsu && self.latency.currentHz == lat.currentHz {
-                return
-            }
-
-            if self.source != src { self.source = src }
-            if self.rawSnapshot != raw { self.rawSnapshot = raw }
-            if self.outputSnapshot != out { self.outputSnapshot = out }
-            if self.latency != lat { self.latency = lat }
-            if self.leftStick != ls { self.leftStick = ls }
-            if self.rightStick != rs { self.rightStick = rs }
-            if self.eventLog != logs { self.eventLog = logs }
-            if self.dsuStats != dsu { self.dsuStats = dsu }
+            self.refreshUINow()
         }
-        if let t = uiTimer {
-            RunLoop.main.add(t, forMode: .common)
-        }
+        RunLoop.main.add(t, forMode: .common)
+        uiTimer = t
     }
 }

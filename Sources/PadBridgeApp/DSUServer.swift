@@ -114,13 +114,7 @@ final class DSUServer {
             Darwin.close(fd)
         }
 
-        // Strict 125Hz (8ms) keepalive so emulators never time out and stay jitter-free in background
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: q)
-        timer.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8), leeway: .nanoseconds(0))
-        timer.setEventHandler { [weak self] in
-            self?.keepaliveTick()
-        }
-
+        // Event-driven: do NOT start keepaliveTimer while idle (0 wakeups, 0.0% CPU when no game is subscribed).
         lock.lock()
         self.sockFD = fd
         self.port = port
@@ -129,12 +123,11 @@ final class DSUServer {
         self.lastError = nil
         self.recvQueue = q
         self.readSource = rSrc
-        self.keepaliveTimer = timer
+        self.keepaliveTimer = nil
         self.subscribers.removeAll()
         lock.unlock()
 
         rSrc.resume()
-        timer.resume()
         return true
     }
 
@@ -192,13 +185,38 @@ final class DSUServer {
         return out
     }
 
+    private func ensureKeepaliveTimerLocked() {
+        guard keepaliveTimer == nil, let q = recvQueue, running, sockFD >= 0 else { return }
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: q)
+        timer.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8), leeway: .nanoseconds(0))
+        timer.setEventHandler { [weak self] in
+            self?.keepaliveTick()
+        }
+        keepaliveTimer = timer
+        timer.resume()
+    }
+
+    private func stopKeepaliveTimerLocked() {
+        if let t = keepaliveTimer {
+            keepaliveTimer = nil
+            t.cancel()
+        }
+    }
+
     private func keepaliveTick() {
         let now = DispatchTime.now().uptimeNanoseconds
         lock.lock()
         defer { lock.unlock() }
-        guard running, sockFD >= 0 else { return }
+        guard running, sockFD >= 0 else {
+            stopKeepaliveTimerLocked()
+            return
+        }
         pruneSubscribersLocked(now: now)
-        guard !subscribers.isEmpty else { return }
+        guard !subscribers.isEmpty else {
+            // All clients disconnected / expired -> stop timer cleanly for 0.0% idle CPU
+            stopKeepaliveTimerLocked()
+            return
+        }
         if lastPushNs > 0 && now > lastPushNs && (now - lastPushNs) < 6_000_000 {
             return
         }
@@ -268,6 +286,7 @@ final class DSUServer {
                 wantsAllSlots: wantsAll,
                 wantedSlot: reqSlot
             )
+            ensureKeepaliveTimerLocked()
             if wantsAll || reqSlot == slot {
                 let pkt = buildPadDataPacketLocked(snapshot: latestSnapshot, isUSB: latestIsUSB, targetSlot: slot)
                 sendPacketLocked(pkt, to: from)

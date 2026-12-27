@@ -320,7 +320,7 @@ static void *usb_thread_main(void *arg) {
     }
 
     while (!h->stop_requested) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+        CFRunLoopRun();
     }
 
     close_current_interface(h);
